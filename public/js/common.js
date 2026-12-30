@@ -10,7 +10,7 @@ export async function api(path, body, method) { const o = store.get('org'); cons
 let toastT; export function toast(m, bad) { let t = $('#toast'); if (!t) { t = document.createElement('div'); t.id = 'toast'; t.setAttribute('role', 'status'); document.body.append(t); } t.textContent = m; t.className = 'on' + (bad ? ' bad' : ''); clearTimeout(toastT); toastT = setTimeout(() => t.className = '', 3200); }
 export let offset = 0; export const now = () => Date.now() + offset; export const syncClock = s => { offset = s - Date.now(); };
 export function connect(hello, on = {}) {
-  const s = window.io({ transports: ['websocket', 'polling'], reconnectionDelay: 400, reconnectionDelayMax: 2500 }); const L = { sock: s, st: null, online: false };
+  const s = window.io({ transports: ['websocket', 'polling'], tryAllTransports: true, timeout: 7000, reconnectionDelay: 400, reconnectionDelayMax: 2500 }); const L = { sock: s, st: null, online: false };
   L.send = (ev, a) => new Promise(res => { let done = false; const t = setTimeout(() => { if (!done) { done = true; res({ error: 'No reply. Check your connection.' }); } }, 6000); s.emit(ev, a || {}, r => { if (done) return; done = true; clearTimeout(t); res(r || {}); }); });
   L.act = async a => { const r = await L.send('do', a); if (r.error) { toast(r.error, true); } return r; };
   s.on('connect', async () => { L.online = true; const h = typeof hello === 'function' ? hello() : hello; const r = await L.send('hello', h); on.hello && on.hello(r); on.link && on.link(true); });
