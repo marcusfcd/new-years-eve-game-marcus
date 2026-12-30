@@ -5,6 +5,7 @@ const ROSTER = ['Julia', 'Samantha', 'Joseph', 'Serena', 'Vanessa', 'Marcus', 'N
 const MAX_PLAYERS = 12;
 const DIFF = { Easy: 0, Medium: 1, Hard: 2 };
 const TEAM_COLORS = ['#D4AF37', '#C0C6D4', '#2FBF8A', '#D9486B', '#7C8CFF', '#E08A3C'];
+const TEN_LEAD = 11200, TEN_SHOW = 27000; // button countdown: run-up to zero, then Nico's dance
 const TEAM_NAMES = ['Gold Rush', 'Silver Sparklers', 'Emerald City', 'Ruby Slippers', 'Midnight Blues', 'Copper Pops'];
 const uid = (n = 8) => crypto.randomBytes(n).toString('hex');
 const pick = a => a[Math.floor(Math.random() * a.length)];
@@ -31,9 +32,10 @@ const ENUMS = { mode: ['individual', 'teams'], commentary: ['off', 'low', 'norma
 function eligibleCats(bank) {
   return bank.categories.filter(c => bank.questions.some(q => q.cat === c && q.selected));
 }
+const PERSONAL = /wrapped|personal|our year|this room|who said/i;
 function buildPlan(bank, preset) {
   const cats = eligibleCats(bank);
-  const personal = cats.filter(c => /wrapped|personal|our year|this room|who said/i.test(c));
+  const personal = cats.filter(c => PERSONAL.test(c));
   const main = cats.filter(c => !personal.includes(c));
   const n = { quick: [4, 0], standard: [5, 3], extended: [5, 5] }[preset] || [5, 5];
   const rounds = [];
@@ -44,6 +46,17 @@ function buildPlan(bank, preset) {
   const fav = f.find(q => /How many Oscars did One Battle/i.test(q.q)) || f[0];
   if (fav) rounds.push({ name: 'The Final Countdown', kind: 'final', qid: fav.id });
   return rounds;
+}
+// "Number of rounds" control: n counts every round, the final wager included (a single round has no final).
+const BOARD_NAMES = ['Looking Back at 2026', 'Double Stakes', 'The Sparkle Round', 'The Confetti Round', 'Champagne Round', 'Almost Midnight'];
+const maxRounds = bank => Math.min(7, eligibleCats(bank).length + 1);
+function planOf(bank, n, qid) {
+  const all = eligibleCats(bank), own = all.filter(c => PERSONAL.test(c)), main = all.filter(c => !PERSONAL.test(c)), base = buildPlan(bank, 'extended');
+  const fin = n > 1 && base.find(r => r.kind === 'final'); if (fin && bank.questions.some(q => q.id === qid)) fin.qid = qid;
+  let b = fin ? n - 1 : n; const solo = b >= 3 && own.length && main.length >= b - 1; if (solo) b--;
+  const pool = solo ? main : b > 1 ? [...main.slice(0, Math.max(0, b * 5 - own.length)), ...own] : [...main, ...own], use = pool.slice(0, b * 5), out = [];
+  for (let i = 0, at = 0; i < b; i++) { const k = Math.ceil((use.length - at) / (b - i)); out.push({ name: BOARD_NAMES[i], kind: 'board', mult: i ? 2 : 1, cats: use.slice(at, at + k) }); at += k; }
+  if (solo) out.push({ name: 'The Personal Round', kind: 'board', mult: 2, cats: own.slice(0, 5) }); if (fin) out.push(fin); return out;
 }
 // Final and tiebreaker questions come from bank questions that are NOT on tonight's boards.
 function finalPool(bank) {
@@ -66,12 +79,13 @@ class Room {
   }
   static load(state, hooks) {
     const r = Object.create(Room.prototype); r.h = hooks || {}; r.s = state; r._t = null;
+    if (r.s.celebrate && r.s.celebrate.ten) { r.s.celebrate = null; r.s.recovered = r.s.paused; } // a restart cut the button countdown short
     r.s.settings = { ...DEFAULTS, ...r.s.settings };
     r.s.players.forEach(p => { p.connected = false; });
     if (r.s.timer && !r.s.paused) { r.s.timer.left = Math.max(3000, r.s.timer.end - Date.now()); r.s.paused = true; r.s.recovered = true; }
     return r;
   }
-  destroy() { clearTimeout(this._t); }
+  destroy() { clearTimeout(this._t); clearTimeout(this._ten); }
   changed() { this.s.v++; this.s.touched = Date.now(); this.h.change && this.h.change(this); }
 
   /* ---------- lookup ---------- */
@@ -367,6 +381,14 @@ class Room {
 
   // Nico's New Year party: once per game the show stops, he celebrates, and play picks up where it was.
   party() { this.s.partyBack = this.s.phase; this.s.partied = true; this.s.phase = 'party'; this.s.showLb = false; this.fx('party'); this.setTimer('party', 36000, true); }
+  // The organizer's countdown button: works at any moment, freezes the game, then hands it back exactly as it was.
+  tenStart() {
+    const S = this.s; need(!S.celebrate, 'A countdown is already running.'); if (S.phase === 'party') this.partyEnd();
+    const held = S.paused; this.pause(); if (!['lobby', 'results'].includes(S.phase)) S.partied = true;
+    S.celebrate = { ten: true, held, target: Date.now() + TEN_LEAD }; this.fx('hush');
+    clearTimeout(this._ten); this._ten = setTimeout(() => { this.celebrateEnd(); this.changed(); }, TEN_LEAD + TEN_SHOW);
+  }
+  celebrateEnd() { clearTimeout(this._ten); const c = this.s.celebrate; this.s.celebrate = null; if (!c || !c.held) this.resume(); }
   partyEnd() { this.clearTimer(); this.fx('partyend'); const b = this.s.partyBack; this.s.partyBack = null; this.s.phase = b || 'board'; }
 
   /* ---------- final wager ---------- */
@@ -469,8 +491,10 @@ class Room {
   }
   host(a) {
     const S = this.s, lobby = () => need(S.phase === 'lobby', 'You can only do that in the lobby.');
+    need(!(S.celebrate && S.celebrate.ten) || ['celebrate', 'resume', 'settings'].includes(a.type), 'Nico is still celebrating. Press “Back to the game” first.');
     switch (a.type) {
       case 'settings': for (const k in a.set) { if (!(k in DEFAULTS)) continue; let v = a.set[k]; if (k === 'mode') lobby(); if (ENUMS[k]) { if (!ENUMS[k].includes(v)) continue; } else if (LIMITS[k]) { v = Number(v); if (!Number.isFinite(v)) continue; v = clamp(v, ...LIMITS[k]); } else v = !!v; S.settings[k] = v; if (k === 'preset') { lobby(); if (v !== 'custom') S.plan = buildPlan(S.bank, v); } if (k === 'mode' && v === 'teams' && !S.teams.length) { this.makeTeams(2); this.randomTeams(); } } break;
+      case 'rounds': { lobby(); const old = S.plan.find(r => r.kind === 'final'); S.plan = planOf(S.bank, clamp(Math.round(Number(a.n)) || 1, 1, maxRounds(S.bank)), old && old.qid); S.settings.preset = 'custom'; break; }
       case 'plan': lobby(); S.plan = (a.plan || []).slice(0, 8).map(r => r.kind === 'final' ? { name: clean(r.name, 40) || 'The Final Countdown', kind: 'final', qid: String(r.qid) } : { name: clean(r.name, 40) || 'Round', kind: 'board', mult: clamp(Number(r.mult) || 1, 1, 5), cats: (r.cats || []).filter(c => S.bank.categories.includes(c)).slice(0, 10) }); S.settings.preset = 'custom'; break;
       case 'addPlayer': need(a.char === 'guest' || ROSTER.includes(a.char), 'Unknown character.'); need(a.char === 'guest' || !S.players.some(p => p.char === a.char), 'Already playing.'); { const nm = a.char === 'guest' ? clean(a.name, 14) : a.char; need(nm, 'Type a name.'); const p = this.addPlayer(a.char, nm, null); if (S.phase !== 'lobby') { this.st(p.id); const e = this.ent(p.id); if (S.scores[e] == null) S.scores[e] = 0; } this.announceJoin(p); } break;
       case 'addAll': lobby(); ROSTER.forEach(c => { if (!S.players.some(p => p.char === c) && S.players.length < S.settings.maxPlayers) this.addPlayer(c, c, null); }); break;
@@ -500,7 +524,7 @@ class Room {
       case 'partyEnd': need(S.phase === 'party', 'No party right now.'); this.partyEnd(); break;
       case 'lights': need(['lobby', 'board', 'roundEnd', 'results'].includes(S.phase) && !S.paused, 'Save the light show for between questions.'); this.fx('lights'); return {};
       case 'pause': this.pause(); this.fx('hush'); break;
-      case 'resume': this.resume(); break;
+      case 'resume': if (S.celebrate) { S.celebrate.held = false; this.celebrateEnd(); } else this.resume(); break;
       case 'leaderboard': S.showLb = !S.showLb; break;
       case 'skipNarration': this.fx('hush'); if (S.gate) this.gateDone(); break;
       case 'repeat': { const q = S.cur ? this.Q(S.cur.qid) : (S.final && ['finalQuestion', 'finalReveal'].includes(S.phase) ? this.Q(S.final.qid) : null); need(q, 'No question to repeat.'); if (S.phase === 'reveal') this.gate('Once more.', S.cur.solo ? 'solo' : 'buzz', { read: q.q }); else this.say('Take another look at the question.', { flush: true }); break; }
@@ -517,7 +541,7 @@ class Room {
       case 'winner': need(S.phase === 'results' && S.result.step >= 3, 'Crown the champion first.'); this.clearTimer(); S.result.step = 5; this.fx('encore'); break;
       case 'end': need(!['lobby', 'results'].includes(S.phase), 'No game is running.'); this.finish(); break;
       case 'again': need(S.phase === 'results', 'Finish the game first.'); this.clearTimer(); S.phase = 'lobby'; S.scores = {}; S.stats = {}; S.board = null; S.cur = null; S.final = null; S.result = null; S.roundIdx = -1; S.undo = []; S.usedQ = []; S.players.forEach(p => { p.ready = p.noPhone; }); break;
-      case 'celebrate': if (a.on) { this.pause(); S.celebrate = { rehearsal: !!a.rehearsal, target: a.rehearsal ? Date.now() + 14000 : this.h.midnight }; this.fx('hush'); } else { S.celebrate = null; this.resume(); } break;
+      case 'celebrate': if (a.on && a.ten) this.tenStart(); else if (a.on) { this.pause(); S.celebrate = { rehearsal: !!a.rehearsal, target: a.rehearsal ? Date.now() + 14000 : this.h.midnight }; this.fx('hush'); } else this.celebrateEnd(); break;
       default: throw new GameError('Unknown action.');
     }
     this.changed(); return {};
