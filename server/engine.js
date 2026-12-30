@@ -23,7 +23,7 @@ const DEFAULTS = {
   buzzSeconds: 15, answerSeconds: 12, finalSeconds: 45, wagerSeconds: 60,
   midnightBonus: true, doubleStakes: true, mystery: true, finalFloor: 0, tiebreak: true,
   commentary: 'normal', captionSpeed: 1, sfxVolume: .8, musicVolume: .35, masterVolume: 1, mute: false,
-  welcomePlayers: true, graphics: 'high', animation: 'full', autoCountdown: true, preset: 'extended',
+  welcomePlayers: true, graphics: 'high', animation: 'full', nicoParty: true, autoCountdown: false, preset: 'extended',
 };
 const LIMITS = { maxPlayers: [2, 12], buzzSeconds: [5, 90], answerSeconds: [5, 90], finalSeconds: [30, 60], wagerSeconds: [15, 180], finalFloor: [0, 5000], captionSpeed: [.6, 1.6], sfxVolume: [0, 1], musicVolume: [0, 1], masterVolume: [0, 1] };
 const ENUMS = { mode: ['individual', 'teams'], commentary: ['off', 'low', 'normal', 'high'], graphics: ['high', 'low'], animation: ['full', 'reduced'], preset: ['quick', 'standard', 'extended', 'custom'] };
@@ -111,6 +111,7 @@ class Room {
     if (kind === 'buzz') return this.reveal(null);
     if (kind === 'answer') { c.timeUp = true; this.fx('timeup'); }
     if (kind === 'stake') { c.stake = c.stake == null ? Math.min(c.value, this.stakeMax()) : c.stake; return this.askQuestion(); }
+    if (kind === 'party') return this.partyEnd();
     if (kind === 'back') return this.backToBoard();
     if (kind === 'wager') return this.lockWagers();
     if (kind === 'final') return this.lockFinal();
@@ -213,7 +214,7 @@ class Room {
     }
     this.s.scores = {}; this.s.stats = {}; this.s.usedQ = []; this.s.log = []; this.s.undo = []; this.s.roundIdx = -1; this.s.tieWinner = null; this.s.tieIds = null; this.s.result = null;
     this.entities().forEach(e => { this.s.scores[e] = 0; }); this.s.players.forEach(p => this.st(p.id));
-    this.s.phase = 'countdown'; this.s.startedAt = Date.now(); this.fx('countdown'); this.setTimer('start', 5600);
+    this.s.phase = 'countdown'; this.s.startedAt = Date.now(); this.s.partied = false; this.s.halfAt = Math.ceil(this.s.plan.filter(r => r.kind === 'board').reduce((a, r) => a + r.cats.reduce((x, c) => x + Math.min(5, this.s.bank.questions.filter(q => q.cat === c && q.selected).length), 0), 0) / 2); this.fx('countdown'); this.setTimer('start', 5600);
   }
   intro() {
     this.clearTimer(); this.s.phase = 'intro'; const n = this.s.players.length;
@@ -360,8 +361,13 @@ class Room {
     const tie = this.s.cur && this.s.cur.tie; this.clearTimer(); this.s.gate = null;
     if (tie) { this.s.cur = null; return this.s.tieWinner ? this.finish() : this.tiebreaker(); }
     this.openBoard();
+    if (this.s.phase === 'board' && this.s.settings.nicoParty && !this.s.partied && this.s.usedQ.length >= this.s.halfAt) return this.party();
     if (this.s.phase === 'board') { const p = this.P(this.s.controller); const left = this.s.board.cats.flatMap(c => c.tiles).filter(t => !t.used).length; if (p) this.say(left === 1 ? `Last tile of the round. ${p.name}, it's yours.` : pick([`${p.name}, you have the leash. Pick a tile.`, `Your pick, ${p.name}.`, `Fetch us a question, ${p.name}.`]), { lvl: 2 }); }
   }
+
+  // Nico's New Year party: once per game the show stops, he celebrates, and play picks up where it was.
+  party() { this.s.partyBack = this.s.phase; this.s.partied = true; this.s.phase = 'party'; this.s.showLb = false; this.fx('party'); this.setTimer('party', 36000, true); }
+  partyEnd() { this.clearTimer(); this.fx('partyend'); const b = this.s.partyBack; this.s.partyBack = null; this.s.phase = b || 'board'; }
 
   /* ---------- final wager ---------- */
   enterFinal() {
@@ -490,6 +496,8 @@ class Room {
       case 'controller': need(this.P(a.id), 'Not found.'); S.controller = a.id; if (S.phase === 'board') this.say(`${this.P(a.id).name}, you have the board.`, { flush: true, lvl: 1 }); break;
       case 'undo': this.fx('hush'); this.undo(); break;
       case 'dance': need(['lobby', 'board', 'roundEnd', 'results'].includes(S.phase) && !S.paused, 'Save the dance break for between questions.'); this.fx('dance'); return {};
+      case 'party': need(['board', 'roundEnd'].includes(S.phase) && !S.paused, 'Start the party between questions.'); this.party(); break;
+      case 'partyEnd': need(S.phase === 'party', 'No party right now.'); this.partyEnd(); break;
       case 'lights': need(['lobby', 'board', 'roundEnd', 'results'].includes(S.phase) && !S.paused, 'Save the light show for between questions.'); this.fx('lights'); return {};
       case 'pause': this.pause(); this.fx('hush'); break;
       case 'resume': this.resume(); break;
@@ -499,7 +507,7 @@ class Room {
       case 'media': need(S.cur, 'No question on screen.'); S.cur.media = { cmd: ['play', 'pause', 'stop'].includes(a.cmd) ? a.cmd : 'stop', n: uid(2) }; break;
       case 'clue': need(S.cur, 'No question on screen.'); S.cur.clue = clamp((S.cur.clue || 0) + 1, 0, 6); break;
       case 'hint': need(S.cur && this.Q(S.cur.qid).hint, 'This question has no hint.'); S.cur.hint = true; break;
-      case 'nextRound': need(!['lobby', 'results', 'finalWager', 'finalQuestion', 'finalReveal', 'countdown', 'intro', 'roulette'].includes(S.phase), 'You cannot advance from here.'); if (S.phase === 'roundEnd') this.enterRound(S.roundIdx + 1); else this.endRound(); break;
+      case 'nextRound': need(!['lobby', 'results', 'finalWager', 'finalQuestion', 'finalReveal', 'countdown', 'intro', 'roulette', 'party'].includes(S.phase), 'You cannot advance from here.'); if (S.phase === 'roundEnd') this.enterRound(S.roundIdx + 1); else this.endRound(); break;
       case 'finalLock': if (S.phase === 'finalWager') this.lockWagers(); else this.lockFinal(); break;
       case 'finalWager': this.setWager(a.e, a.amount); break;
       case 'finalAnswer': this.setFinalAnswer(a.e, a.text); break;

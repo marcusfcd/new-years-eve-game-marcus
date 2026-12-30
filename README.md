@@ -11,7 +11,7 @@ A multiplayer game show for one TV, one organizer and up to 12 phones. Node.js, 
 
 The organizer can play too, on their own phone. Answers on the organizer page stay hidden until tapped.
 
-The TV switches to the live countdown 75 seconds before midnight, America/Toronto, and the game waits.
+Halfway through the boards, Nico stops the game once for a New Year party, then play resumes. The real midnight countdown is optional, under Game settings.
 
 ## Environment variables
 
