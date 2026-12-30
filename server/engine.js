@@ -304,7 +304,7 @@ class Room {
     const ms = now - c.openAt; c.buzz = { pid, ms, id: uid(4), at: now }; c.order.push({ pid, ms, round: c.round });
     if (!byHost) { const st = this.st(pid); st.buzzes++; st.ms.push(ms); }
     this.s.phase = 'answering'; this.setTimer('answer', this.s.settings.answerSeconds * 1000);
-    const n = this.P(pid).name; this.fx('buzz', { id: pid });
+    const n = this.P(pid).name; this.fx('buzz', { id: pid, ms: byHost ? 0 : ms });
     this.say(pick([`${n} was fastest!`, `${n}! Speak!`, `${n} is in!`, `Good reflexes, ${n}. Go!`]), { flush: true, lvl: 1 }); this.changed(); return ms;
   }
   snapshot(label) {
@@ -490,6 +490,7 @@ class Room {
       case 'controller': need(this.P(a.id), 'Not found.'); S.controller = a.id; if (S.phase === 'board') this.say(`${this.P(a.id).name}, you have the board.`, { flush: true, lvl: 1 }); break;
       case 'undo': this.fx('hush'); this.undo(); break;
       case 'dance': need(['lobby', 'board', 'roundEnd', 'results'].includes(S.phase) && !S.paused, 'Save the dance break for between questions.'); this.fx('dance'); return {};
+      case 'lights': need(['lobby', 'board', 'roundEnd', 'results'].includes(S.phase) && !S.paused, 'Save the light show for between questions.'); this.fx('lights'); return {};
       case 'pause': this.pause(); this.fx('hush'); break;
       case 'resume': this.resume(); break;
       case 'leaderboard': S.showLb = !S.showLb; break;
