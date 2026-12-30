@@ -431,13 +431,14 @@ class Room {
     this.s.result = { step: 0, order: r, awards: this.awards(), at: Date.now() }; this.fx('ceremony'); this.say(`Everyone, sit. Stay. It's time to crown our ${this.teamMode ? 'champions' : 'champion'}.`, { flush: true }); this.setTimer('ceremony', 6500, true);
   }
   ceremonyNext() {
-    const R = this.s.result; need(this.s.phase === 'results' && R, 'Not at the results.'); if (R.step >= 4) return; R.step++;
+    const R = this.s.result; need(this.s.phase === 'results' && R, 'Not at the results.'); if (R.step >= 5) return; R.step++;
+    if (R.step === 5) { this.fx('encore'); return; }
     if (R.step === 1 && R.order.length < 3) R.step = 2; const e = R.order[3 - R.step]; const n = e && this.ename(e);
     if (R.step === 1) { this.fx('final'); this.say(`In third place, with ${sayMoney(this.score(e))}: ${n}!`, { flush: true }); }
     if (R.step === 2) { this.fx('final'); this.say(`In second place, with ${sayMoney(this.score(e))}: ${n}!`, { flush: true }); }
     if (R.step === 3) { this.fx('victory'); this.say(`And your Final Countdown 2026 ${this.teamMode ? 'champions, with' : 'champion, with'} ${sayMoney(this.score(e))}: ${n}! Congratulations!`, { flush: true }); }
-    if (R.step < 4) this.setTimer('ceremony', R.step === 3 ? 13000 : 6500, true);
-    else { const f = R.awards.find(a => a.title === 'Fastest Buzzer'); this.say(`And a few more honours tonight.${f ? ` Fastest buzzer: ${f.ids.map(i => this.P(i).name).join(' and ')}.` : ''} Thank you all for playing, and happy New Year!`, { lvl: 1 }); }
+    if (R.step < 4) this.setTimer('ceremony', R.step === 3 ? 30000 : 6500, true);
+    else { this.setTimer('ceremony', 18000, true); const f = R.awards.find(a => a.title === 'Fastest Buzzer'); this.say(`And a few more honours tonight.${f ? ` Fastest buzzer: ${f.ids.map(i => this.P(i).name).join(' and ')}.` : ''} Thank you all for playing, and happy New Year!`, { lvl: 1 }); }
   }
 
   /* ---------- actions ---------- */
@@ -445,6 +446,7 @@ class Room {
     const p = this.P(pid); need(p, 'Join the game first.');
     if (a.type === 'buzz') return { ms: this.buzz(pid) };
     const S = this.s;
+    if (a.type === 'cheer' || a.type === 'bow') { need(S.phase === 'results' && S.result.step >= 3, 'Save it for the champion.'); const n = Date.now(), k = a.type + pid, gap = a.type === 'bow' ? 4500 : 110; if (a.type === 'bow') need(this.ent(pid) === S.result.order[0], 'Only the champion can take a bow.'); this.rx = this.rx || {}; if (n - (this.rx[k] || 0) < gap) return {}; this.rx[k] = n; this.fx(a.type, { id: pid }); return {}; }
     if (a.type === 'react') { const n = Date.now(); need(REACT.includes(a.e), 'Unknown reaction.'); this.rx = this.rx || {}; if (n - (this.rx[pid] || 0) < 280) return {}; this.rx[pid] = n; this.fx('react', { id: pid, r: a.e }); return {}; }
     switch (a.type) {
       case 'ready': need(S.phase === 'lobby', 'The game has started.'); p.ready = !!a.on; if (p.ready) this.fx('ready', { id: pid }); break;
@@ -503,6 +505,7 @@ class Room {
       case 'finalJudge': this.judgeFinal(a.ok); break;
       case 'finalNext': this.finalNext(); break;
       case 'ceremony': this.clearTimer(); this.ceremonyNext(); break;
+      case 'winner': need(S.phase === 'results' && S.result.step >= 3, 'Crown the champion first.'); this.clearTimer(); S.result.step = 5; this.fx('encore'); break;
       case 'end': need(!['lobby', 'results'].includes(S.phase), 'No game is running.'); this.finish(); break;
       case 'again': need(S.phase === 'results', 'Finish the game first.'); this.clearTimer(); S.phase = 'lobby'; S.scores = {}; S.stats = {}; S.board = null; S.cur = null; S.final = null; S.result = null; S.roundIdx = -1; S.undo = []; S.usedQ = []; S.players.forEach(p => { p.ready = p.noPhone; }); break;
       case 'celebrate': if (a.on) { this.pause(); S.celebrate = { rehearsal: !!a.rehearsal, target: a.rehearsal ? Date.now() + 14000 : this.h.midnight }; this.fx('hush'); } else { S.celebrate = null; this.resume(); } break;
@@ -518,7 +521,7 @@ class Room {
     const finalPhase = ['finalWager', 'finalQuestion', 'finalReveal'].includes(S.phase);
     return {
       code: S.code, v: S.v, now: Date.now(), midnight: this.h.midnight, phase: S.phase, paused: S.paused, recovered: !!S.recovered, settings: S.settings, teamMode: this.teamMode,
-      players: S.players.map(p => { const s = S.stats[p.id] || { correct: 0, wrong: 0, buzzes: 0, ms: [] }; return { id: p.id, char: p.char, name: p.name, connected: p.connected, noPhone: p.noPhone, free: !p.token, ready: p.ready, team: p.team, correct: s.correct, wrong: s.wrong, buzzes: s.buzzes, streak: s.streak || 0, avg: s.ms.length ? Math.round(s.ms.reduce((a, b) => a + b, 0) / s.ms.length) : null }; }),
+      players: S.players.map(p => { const s = S.stats[p.id] || { correct: 0, wrong: 0, buzzes: 0, ms: [] }; return { id: p.id, char: p.char, name: p.name, connected: p.connected, noPhone: p.noPhone, free: !p.token, ready: p.ready, team: p.team, correct: s.correct, wrong: s.wrong, buzzes: s.buzzes, streak: s.streak || 0, best: s.bestStreak || 0, avg: s.ms.length ? Math.round(s.ms.reduce((a, b) => a + b, 0) / s.ms.length) : null }; }),
       teams: S.teams, scores: S.scores, order: this.ranked(), ranks: Object.fromEntries(this.entities().map(e => [e, this.rankOf(e)])), controller: S.controller,
       roundIdx: S.roundIdx, roundCount: S.plan.length, round: r ? { name: r.name, kind: r.kind, mult: r.mult } : null, planNames: S.plan.map(x => ({ name: x.name, kind: x.kind, cats: x.cats || [] })), roundStats: S.roundStats || null,
       board: S.board && { cats: S.board.cats.map(k => ({ name: k.name, tiles: k.tiles.map(t => ({ id: t.id, value: t.value, used: t.used })) })) },
