@@ -39,7 +39,7 @@ function baseUrl(q) {
   if (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL) return (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL).replace(/\/$/, '');
   let h = q.get('host') || 'localhost'; if (/^(localhost|127\.)/.test(h)) { const ip = Object.values(os.networkInterfaces()).flat().find(i => i.family === 'IPv4' && !i.internal); if (ip) h = ip.address + ':' + PORT; } return `${q.protocol}://${h}`;
 }
-app.get('/api/info', (q, r) => r.json({ now: Date.now(), midnight: MIDNIGHT, roster: ROSTER, base: baseUrl(q), neural: !!process.env.OPENAI_API_KEY }));
+app.get('/api/info', (q, r) => r.json({ now: Date.now(), midnight: MIDNIGHT, roster: ROSTER, base: baseUrl(q) }));
 app.get('/api/qr/:code.svg', async (q, r) => { const c = clean(q.params.code, 6).toUpperCase(); r.type('image/svg+xml').send(await QRCode.toString(`${baseUrl(q)}/join?room=${c}`, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#08080C', light: '#F8F6F0' } })); });
 const fails = new Map();
 app.post('/api/organizer', (q, r) => { const f = fails.get(q.ip) || { n: 0, t: Date.now() }; if (Date.now() - f.t > 6e5) { f.n = 0; f.t = Date.now(); } if (f.n >= 12) return r.status(429).json({ error: 'Too many tries. Wait ten minutes.' }); if (!same(String((q.body || {}).pin || '').trim(), PIN)) { f.n++; fails.set(q.ip, f); return r.status(401).json({ error: 'That PIN is not right.' }); } r.json({ session: mkSession() }); });
@@ -70,10 +70,6 @@ const lev = (a, b) => { const d = Array.from({ length: b.length + 1 }, (_, i) =>
 const match = (t, q) => { const g = norm(t); if (!g) return false; return [q.a, ...(q.alts || [])].some(x => { const n = norm(x); return n === g || (g.length > 3 && /\d/.test(n + g) === false && (lev(g, n) <= Math.floor(n.length / 6) || (n.split(' ').length > 1 && n.split(' ').includes(g) && g.length > 4))); }); };
 app.post('/api/solo', (q, r) => { const x = soloPool().find(k => k.id === (q.body || {}).id); if (!x) return r.status(404).json({ error: 'Question not available.' }); r.json({ a: x.a, explain: x.explain || '', ok: match(q.body.text || '', x) }); });
 
-/* ----- Optional neural narrator (OpenAI text-to-speech). Without a key the TV uses its built-in voice. ----- */
-const tts = new Map();
-app.get('/api/tts/:code/:id', async (q, r) => { const x = rooms.get(q.params.code), m = x && (x.recent || []).find(k => k.id === q.params.id); if (!process.env.OPENAI_API_KEY || !m) return r.sendStatus(404); try { if (!tts.has(m.text)) { const k = await fetch('https://api.openai.com/v1/audio/speech', { method: 'POST', signal: AbortSignal.timeout(9000), headers: { Authorization: 'Bearer ' + process.env.OPENAI_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: process.env.TTS_MODEL || 'gpt-4o-mini-tts', voice: process.env.TTS_VOICE || 'coral', input: m.text, instructions: 'Upbeat, glamorous television game show host.' }) }); if (!k.ok) throw new Error('tts ' + k.status); tts.set(m.text, Buffer.from(await k.arrayBuffer())); if (tts.size > 200) tts.delete(tts.keys().next().value); } r.type('audio/mpeg').send(tts.get(m.text)); } catch (e) { console.error(e.message); r.sendStatus(502); } });
-
 /* ----- rooms ----- */
 const rooms = new Map(); const server = http.createServer(app); const io = new Server(server, { pingInterval: 8000, pingTimeout: 12000, maxHttpBufferSize: 2e5 });
 const newCode = () => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let c; do { c = Array.from({ length: 6 }, () => A[crypto.randomInt(A.length)]).join(''); } while (rooms.has(c)); return c; };
@@ -82,7 +78,7 @@ const hooks = {
   midnight: MIDNIGHT,
   hasDisplay: x => socks(x.s.code).some(s => s.data.role === 'display' && s.data.ready),
   change(x) { if (x.q) return; x.q = true; setImmediate(() => { x.q = false; push(x); }); clearTimeout(x.sv); x.sv = setTimeout(() => save(x), 400); },
-  say(x, m) { (x.recent = x.recent || []).push(m); if (x.recent.length > 40) x.recent.shift(); for (const s of socks(x.s.code)) if (s.data.role !== 'player') s.emit('say', m); },
+  say(x, m) { for (const s of socks(x.s.code)) if (s.data.role !== 'player') s.emit('say', m); },
   fx(x, e) { io.to(x.s.code).emit('fx', e); },
   kick(x, pid) { for (const s of socks(x.s.code)) if (s.data.pid === pid) { s.data.pid = null; s.emit('released'); } },
 };

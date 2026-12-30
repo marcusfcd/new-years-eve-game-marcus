@@ -10,7 +10,7 @@ const uid = (n = 8) => crypto.randomBytes(n).toString('hex');
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const money = n => (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-US');
-const sayMoney = n => (n < 0 ? 'minus ' : '') + Math.abs(n) + ' dollars';
+const sayMoney = money;
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 const clean = (s, n = 40) => String(s == null ? '' : s).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, n);
 class GameError extends Error {}
@@ -21,10 +21,10 @@ const DEFAULTS = {
   negative: true, partial: true, questionForm: false, autoAdvance: true, publicRoom: true,
   buzzSeconds: 15, answerSeconds: 12, finalSeconds: 45, wagerSeconds: 60,
   midnightBonus: true, doubleStakes: true, mystery: true, finalFloor: 0, tiebreak: true,
-  narration: true, commentary: 'normal', voiceRate: 1, voiceVolume: 1, sfxVolume: .8, musicVolume: .35, masterVolume: 1, mute: false,
+  commentary: 'normal', captionSpeed: 1, sfxVolume: .8, musicVolume: .35, masterVolume: 1, mute: false,
   welcomePlayers: true, graphics: 'high', animation: 'full', autoCountdown: true, preset: 'extended',
 };
-const LIMITS = { maxPlayers: [2, 12], buzzSeconds: [5, 90], answerSeconds: [5, 90], finalSeconds: [30, 60], wagerSeconds: [15, 180], finalFloor: [0, 5000], voiceRate: [.6, 1.5], voiceVolume: [0, 1], sfxVolume: [0, 1], musicVolume: [0, 1], masterVolume: [0, 1] };
+const LIMITS = { maxPlayers: [2, 12], buzzSeconds: [5, 90], answerSeconds: [5, 90], finalSeconds: [30, 60], wagerSeconds: [15, 180], finalFloor: [0, 5000], captionSpeed: [.6, 1.6], sfxVolume: [0, 1], musicVolume: [0, 1], masterVolume: [0, 1] };
 const ENUMS = { mode: ['individual', 'teams'], commentary: ['off', 'low', 'normal', 'high'], graphics: ['high', 'low'], animation: ['full', 'reduced'], preset: ['quick', 'standard', 'extended', 'custom'] };
 
 function eligibleCats(bank) {
@@ -117,7 +117,7 @@ class Room {
   pause() { if (this.s.paused) return; this.s.paused = true; if (this.s.timer) { this.s.timer.left = Math.max(500, this.s.timer.end - Date.now()); clearTimeout(this._t); } }
   resume() {
     if (!this.s.paused) return; this.s.paused = false; this.s.recovered = false;
-    const g = this.s.gate; if (g && this.s.say && this.s.say.id === g.id && this.s.phase !== 'intro') return this.gate(this.s.say.text, g.next); // read the interrupted line again
+    const g = this.s.gate; if (g && this.s.say && this.s.say.id === g.id && this.s.phase !== 'intro') return this.gate(this.s.say.text, g.next, { read: this.s.say.read, hold: this.s.say.hold }); // show the interrupted line again
     const t = this.s.timer; if (t) { const total = t.total; this.setTimer(t.kind, t.left || 3000, t.hidden); this.s.timer.total = total; }
   }
 
@@ -125,16 +125,16 @@ class Room {
   say(text, o = {}) {
     const S = this.s.settings, level = { off: 0, low: 1, normal: 2, high: 3 }[S.commentary];
     if ((o.lvl || 0) > level) return null;
-    const m = { id: uid(4), text, flush: !!o.flush, gate: !!o.gate, focus: o.focus || null, at: Date.now() };
+    const m = { id: uid(4), text, flush: !!o.flush, gate: !!o.gate, focus: o.focus || null, read: o.read || null, hold: o.hold || 0, at: Date.now() };
     this.s.say = m; this.h.say && this.h.say(this, m); return m;
   }
   fx(name, data) { this.h.fx && this.h.fx(this, { name, ...(data || {}) }); }
   // Speak, then move on when the TV reports the line has finished (or a safe fallback time passes).
   gate(text, next, o = {}) {
     const m = this.say(text, { flush: true, ...o, gate: true });
-    this.s.gate = { id: m.id, next, at: Date.now(), min: Math.min(2500, text.length * 22) };
-    const talking = this.s.settings.narration && this.h.hasDisplay && this.h.hasDisplay(this);
-    this.setTimer('gate', o.ms || (talking ? 7000 + text.length * 105 : 1800 + text.length * 55), true);
+    this.s.gate = { id: m.id, next, at: Date.now(), min: Math.min(2200, (text + (o.read || '')).length * 16) };
+    const talking = this.h.hasDisplay && this.h.hasDisplay(this), len = (text + (o.read || '')).length;
+    this.setTimer('gate', o.ms || (talking ? 6000 + (o.hold || 0) + len * 100 / this.s.settings.captionSpeed : 1800 + len * 55), true);
   }
   narrationDone(id) {
     const g = this.s.gate; if (!g || g.id !== id || this.s.paused) return false;
@@ -181,7 +181,7 @@ class Room {
   }
   announceJoin(p) {
     this.fx('join', { id: p.id });
-    if (this.s.settings.welcomePlayers && this.s.phase === 'lobby') this.say(pick([`${p.name} is in the building!`, `Welcome, ${p.name}! Looking spectacular.`, `Make some noise for ${p.name}!`, `${p.name} has taken their podium.`]), { lvl: 1, focus: p.id });
+    if (this.s.settings.welcomePlayers && this.s.phase === 'lobby') this.say(pick([`${p.name} is here! Tail officially wagging.`, `Welcome, ${p.name}! Did you bring snacks?`, `It's ${p.name}! Best smell in the room.`, `Sit, ${p.name}. Good human.`]), { lvl: 1, focus: p.id });
   }
   setConnected(pid, on) { const p = this.P(pid); if (p && p.connected !== on) { p.connected = on; this.changed(); } }
 
@@ -213,12 +213,12 @@ class Room {
     this.entities().forEach(e => { this.s.scores[e] = 0; }); this.s.players.forEach(p => this.st(p.id));
     this.s.phase = 'intro'; this.s.startedAt = Date.now();
     const n = this.s.players.length;
-    this.say(`Happy New Year's Eve, everyone! Welcome to The Final Countdown! I'm Miss Midnight, and tonight we're celebrating everything that made 2026 unforgettable.`, { flush: true });
-    this.say(`${n} contestants. Incredible questions. And only one ${this.teamMode ? 'winning team' : 'champion'}. Let's meet them!`);
+    this.say(`Happy New Year's Eve! I'm Nico, I'm a very good boy, and I'm your host tonight.`, { flush: true });
+    this.say(`${n} contestants. Zero treats for second place. Only one ${this.teamMode ? 'winning team' : 'champion'}. Let's meet them!`);
     if (this.teamMode) this.s.teams.filter(t => this.entities().includes(t.id)).forEach(t => { this.say(`Playing for ${t.name}!`); this.s.players.filter(p => p.team === t.id).forEach(p => this.say(`${p.name}!`, { focus: p.id })); });
     else this.s.players.forEach(p => this.say(`${p.name}!`, { focus: p.id }));
-    this.say(`Here's how it works. Pick a category and a dollar amount. I read the question, then the buzzers light up gold. First one in gets to answer.${this.s.settings.negative ? ' Get it right, the money is yours. Get it wrong, and it costs you.' : ' Get it right, and the money is yours.'}`);
-    this.gate(`${this.s.players.map(p => p.name).join(', ')}. Are you ready? Let's find out who goes first!`, 'roulette', { flush: false, ms: 42000 + n * 3500 });
+    this.say(`Pick a tile. Read the question. Buzz when your phone turns gold. First one in gets to answer.${this.s.settings.negative ? ' Get it right, the money is yours. Get it wrong, and it costs you.' : ' Get it right, and the money is yours.'}`);
+    this.gate(`Paws on buzzers! Let's see who goes first.`, 'roulette', { flush: false, ms: 42000 + n * 3500 });
   }
   startRoulette() {
     const who = pick(this.s.players); this.s.controller = who.id; this.s.phase = 'roulette'; this.fx('roulette', { id: who.id });
@@ -238,7 +238,7 @@ class Room {
     const ctl = this.P(this.s.controller);
     const intro = i === 0 ? `Round one! ${r.name}.` : `It's time for round ${i + 1}. ${r.name}!`;
     this.fx('round');
-    this.gate(`${intro}${r.mult > 1 ? ` The money is worth ${r.mult === 2 ? 'double' : r.mult + ' times as much'}.` : ''} Tonight's categories are: ${cats.map(c => c.name).join('. ')}. ${ctl ? `${ctl.name}, you're in control of the board. Where are we going first?` : ''}`, 'board');
+    this.gate(`${intro}${r.mult > 1 ? ` The money is worth ${r.mult === 2 ? 'double' : r.mult + ' times as much'}.` : ''} ${ctl ? `${ctl.name}, you're in control of the board. Where are we going first?` : ''}`, 'board', { hold: 1200 + cats.length * 450 });
   }
   openBoard() {
     this.clearTimer(); this.s.gate = null; this.s.cur = null; this.s.showLb = false;
@@ -265,7 +265,7 @@ class Room {
     if (c.special === 'midnight') c.value *= 2;
     if (c.special === 'stakes') {
       c.solo = this.ent(this.s.controller); this.s.phase = 'stake'; this.fx('special', { kind: 'stakes' });
-      this.say(`${c.cat}... and it's a Double Stakes! ${this.ename(c.solo)}, this one is all yours. Lock in a secret wager on your phone.`, { flush: true });
+      this.say(`Double Stakes! ${this.ename(c.solo)}, lock in a secret wager on your phone.`, { flush: true });
       this.setTimer('stake', this.s.settings.wagerSeconds * 1000); return;
     }
     if (c.special) this.fx('special', { kind: c.special });
@@ -282,8 +282,7 @@ class Room {
     const c = this.s.cur, q = this.Q(c.qid); this.s.phase = 'reveal'; this.clearTimer(); c.buzz = null;
     const pre = c.special === 'stakes' ? 'The wager is locked in.' : c.special === 'midnight' ? `${c.cat}. And that's the Midnight Bonus! Double the money, for ${sayMoney(c.value)}.`
       : c.special === 'mystery' ? `${c.cat}. You found the Mystery Box! ${c.twist === 'triple' ? `Triple value, for ${sayMoney(c.value)}.` : c.twist === 'safe' ? `No risk. A wrong answer costs nothing.` : `Solo shot. Only ${this.ename(c.solo)} can answer, for ${sayMoney(c.value)}.`}` : `${c.cat}, for ${sayMoney(c.value)}.`;
-    const opts = q.options && q.options.length ? ` Is it ${q.options.join(', or ')}?` : '';
-    this.gate(`${pre} ${q.q}${opts}`, c.solo ? 'solo' : 'buzz');
+    this.gate(pre, c.solo ? 'solo' : 'buzz', { read: q.q });
   }
   openBuzzers() {
     const c = this.s.cur; need(c && ['reveal', 'answering', 'open', 'closed'].includes(this.s.phase), 'There is no question to buzz on.');
@@ -302,7 +301,7 @@ class Room {
     if (!byHost) { const st = this.st(pid); st.buzzes++; st.ms.push(ms); }
     this.s.phase = 'answering'; this.setTimer('answer', this.s.settings.answerSeconds * 1000);
     const n = this.P(pid).name; this.fx('buzz', { id: pid });
-    this.say(pick([`${n}!`, `${n} has buzzed in first!`, `${n} is in!`, `${n}, go ahead.`]), { flush: true, lvl: 1 }); this.changed(); return ms;
+    this.say(pick([`${n} was fastest!`, `${n}! Speak!`, `${n} is in!`, `Good reflexes, ${n}. Go!`]), { flush: true, lvl: 1 }); this.changed(); return ms;
   }
   snapshot(label) {
     const { undo, bank, say, players, ...rest } = this.s;
@@ -313,7 +312,7 @@ class Room {
     const keep = ['hostToken', 'displayKey', 'settings', 'celebrate', 'teams', 'code', 'v', 'touched'];
     for (const k in rest) if (!keep.includes(k)) this.s[k] = rest[k];
     this.s.timer = null; this.s.gate = null; this.s.paused = false; this.fx('undo'); this.log('Undo');
-    this.say('Let the record show, we are going back one step.', { flush: true, lvl: 2 });
+    this.say('Rewind! Pretend that never happened.', { flush: true, lvl: 2 });
   }
   addScore(e, d, why) {
     const before = this.ranked()[0], bs = this.score(before); this.s.scores[e] = this.score(e) + d; this.log(why, d, e);
@@ -332,7 +331,7 @@ class Room {
     if (ok) {
       st.correct++; st.won += v; if (this.s.roundStats) this.s.roundStats.correct++; if (c.special === 'stakes') st.bestWager = Math.max(st.bestWager, v); const { newLead } = this.addScore(e, v, `${p.name} — ${c.cat}`);
       this.markTile(pid); this.s.controller = pid; this.fx('correct', { id: pid, d: v });
-      let line = ok === 'partial' ? `${p.name}, we'll give you half! ${sayMoney(v)}.` : pick([`${p.name}, that is absolutely correct! ${sayMoney(v)}!`, `Yes! ${p.name} picks up ${sayMoney(v)}!`, `Correct! That's ${sayMoney(v)} for ${p.name}!`, `${p.name}, you got it! ${sayMoney(v)}!`]);
+      let line = ok === 'partial' ? `${p.name}, we'll give you half! ${sayMoney(v)}.` : pick([`Good human! ${sayMoney(v)} for ${p.name}!`, `Yes! ${p.name} fetches ${sayMoney(v)}!`, `Correct! Treat for ${p.name}: ${sayMoney(v)}!`, `${p.name} nailed it! ${sayMoney(v)}!`]);
       const lvl = { off: 0, low: 1, normal: 2, high: 3 }[this.s.settings.commentary];
       if (newLead && lvl >= 2) line += ` ${this.ename(e)} ${this.T(e) ? 'take' : 'takes'} the lead!`;
       else if (lvl >= 3) { const top = this.ranked()[0], gap = this.score(top) - this.score(e); if (gap > 0) line += ` Only ${sayMoney(gap)} away from the lead.`; }
@@ -342,22 +341,22 @@ class Room {
     if (lose) this.addScore(e, -v, `${p.name} — ${c.cat}`); else this.log(`${p.name} missed — ${c.cat}`, 0, e);
     c.locked.push(e); this.fx('wrong', { id: pid, d: lose ? -v : 0 });
     const left = this.entities().filter(x => !c.locked.includes(x) && (!this.s.tieIds || this.s.tieIds.includes(x)));
-    if (c.solo || !left.length) return this.reveal(null, `${pick(['Sorry', 'Oh no', 'Not quite'])}, ${p.name}.`);
+    if (c.solo || !left.length) return this.reveal(null, `${pick(['Ruff one', 'Wrong tree', 'Not quite'])}, ${p.name}.`);
     c.buzz = null; this.openBuzzers();
-    this.say(`${pick([`No, sorry ${p.name}.`, `Not this time, ${p.name}.`, `That's not it, ${p.name}.`])} ${left.length === 1 ? `${this.ename(left[0])}, it's your chance to steal!` : 'Anyone else?'}`, { flush: true, lvl: 1 });
+    this.say(`${pick([`Ruff one, ${p.name}.`, `Wrong tree, ${p.name}.`, `Not it, ${p.name}.`])} ${left.length === 1 ? `${this.ename(left[0])}, it's your chance to steal!` : 'Anyone else?'}`, { flush: true, lvl: 1 });
   }
   markTile(pid) { const f = this.s.board && this.s.cur && this.s.cur.tile && this.tile(this.s.cur.tile); if (f) f.t.by = pid; }
   reveal(pid, line) {
     const c = this.s.cur; need(c, 'There is no question on screen.'); const q = this.Q(c.qid);
     this.clearTimer(); this.s.gate = null; this.s.phase = 'answer'; c.revealed = true; c.winner = pid || null; if (!pid) { c.buzz = null; this.fx('reveal'); }
-    this.gate(`${line ? line + ' ' : ''}${pid ? '' : 'The correct answer is: '}${pid ? 'The answer: ' : ''}${q.a}.${q.explain ? ' ' + q.explain : ''}`, 'back', { ms: 5000 + q.a.length * 90 + (line || '').length * 80 + (q.explain || '').length * 90 });
+    this.gate(line || pick(['Nobody? I knew that one.', 'That one ran away from us.', 'No takers? More treats for me.']), 'back', { hold: 1500 + (q.explain || '').length * 45, ms: 9000 + (line || '').length * 80 + (q.explain || '').length * 60 });
   }
   scheduleBack() { if (this.s.settings.autoAdvance) this.setTimer('back', 3500, true); }
   backToBoard() {
     const tie = this.s.cur && this.s.cur.tie; this.clearTimer(); this.s.gate = null;
     if (tie) { this.s.cur = null; return this.s.tieWinner ? this.finish() : this.tiebreaker(); }
     this.openBoard();
-    if (this.s.phase === 'board') { const p = this.P(this.s.controller); const left = this.s.board.cats.flatMap(c => c.tiles).filter(t => !t.used).length; if (p) this.say(left === 1 ? `Last tile of the round. ${p.name}, it's yours.` : pick([`${p.name}, you're in control. Where are we going next?`, `${p.name}, your pick.`, `Back to the board. ${p.name}, choose.`]), { lvl: 2 }); }
+    if (this.s.phase === 'board') { const p = this.P(this.s.controller); const left = this.s.board.cats.flatMap(c => c.tiles).filter(t => !t.used).length; if (p) this.say(left === 1 ? `Last tile of the round. ${p.name}, it's yours.` : pick([`${p.name}, you have the leash. Pick a tile.`, `Your pick, ${p.name}.`, `Fetch us a question, ${p.name}.`]), { lvl: 2 }); }
   }
 
   /* ---------- final wager ---------- */
@@ -367,7 +366,7 @@ class Room {
     if (!es.length) { this.say(`Nobody has any money left to wager, so we're going straight to the results!`, { flush: true }); return this.finish(); }
     this.s.final = { qid: q.id, cat: q.cat, ents: es, pre: Object.fromEntries(es.map(e => [e, this.score(e)])), wagers: {}, answers: {}, drafts: {}, order: es.slice().sort((a, b) => this.score(a) - this.score(b)), idx: -1, shown: false, judged: {}, open: false };
     this.s.usedQ.push(q.id); this.s.phase = 'finalWager'; this.fx('final');
-    this.gate(`This is it. The Final Countdown. One question. Everything on the line. The category is: ${q.cat}. Contestants, enter your secret wagers now.`, 'wager');
+    this.gate(`One question left. Check the category, then wager on your phone.`, 'wager');
   }
   finalMax(e) { return Math.max(0, this.score(e), this.s.settings.finalFloor); }
   finalActor(pid) { const e = this.ent(pid), f = this.s.final; need(f && f.ents.includes(e), 'You are sitting this one out.'); if (this.teamMode) { const cap = this.P(this.T(e).captain); need(!cap || cap.id === pid || !cap.connected, `Only your captain, ${cap && cap.name}, can submit.`); } return e; }
@@ -379,7 +378,7 @@ class Room {
   lockWagers() {
     const f = this.s.final; need(this.s.phase === 'finalWager', 'Not taking wagers.'); f.ents.forEach(e => { if (f.wagers[e] == null) f.wagers[e] = 0; });
     this.clearTimer(); this.s.gate = null; f.open = false; this.s.phase = 'finalQuestion'; this.fx('reveal'); const q = this.Q(f.qid);
-    this.gate(`All wagers are locked. Here is your final question. ${q.q} You have ${this.s.settings.finalSeconds} seconds. Good luck.`, 'final');
+    this.gate(`Wagers locked! Last question. You get ${this.s.settings.finalSeconds} seconds. Good luck.`, 'final', { read: q.q });
   }
   setFinalAnswer(e, text, draft) {
     const f = this.s.final; need(this.s.phase === 'finalQuestion' && f && f.open, 'Answers are closed.'); need(f.ents.includes(e), 'You are sitting this one out.'); need(f.answers[e] == null, 'Your answer is locked in.');
@@ -411,7 +410,7 @@ class Room {
   tiebreaker(first) {
     const q = finalPool(this.s.bank).find(x => !this.s.usedQ.includes(x.id)); if (!q || !this.s.tieIds) return this.finish(); this.s.usedQ.push(q.id);
     this.s.cur = { tile: null, tie: true, qid: q.id, cat: q.cat, base: 0, value: 0, special: null, locked: [], buzz: null, order: [], stake: null, solo: null }; this.s.phase = 'reveal'; this.fx('special', { kind: 'tie' });
-    this.gate(`${first ? `We have a tie! ${this.s.tieIds.map(e => this.ename(e)).join(' and ')}, this is sudden death. First correct answer wins it all.` : 'Still tied! Here comes another one.'} ${q.q}`, 'buzz');
+    this.gate(`${first ? `We have a tie! ${this.s.tieIds.map(e => this.ename(e)).join(' and ')}, this is sudden death. First correct answer wins it all.` : 'Still tied! Here comes another one.'}`, 'buzz', { read: q.q });
   }
 
   /* ---------- results ---------- */
@@ -425,7 +424,7 @@ class Room {
   }
   finish() {
     this.clearTimer(); this.s.gate = null; this.s.cur = null; this.s.showLb = false; this.s.phase = 'results'; const r = this.ranked();
-    this.s.result = { step: 0, order: r, awards: this.awards(), at: Date.now() }; this.fx('ceremony'); this.say(`Ladies and gentlemen, please direct your attention to the stage. It's time to crown our ${this.teamMode ? 'champions' : 'champion'}.`, { flush: true }); this.setTimer('ceremony', 6500, true);
+    this.s.result = { step: 0, order: r, awards: this.awards(), at: Date.now() }; this.fx('ceremony'); this.say(`Everyone, sit. Stay. It's time to crown our ${this.teamMode ? 'champions' : 'champion'}.`, { flush: true }); this.setTimer('ceremony', 6500, true);
   }
   ceremonyNext() {
     const R = this.s.result; need(this.s.phase === 'results' && R, 'Not at the results.'); if (R.step >= 4) return; R.step++;
@@ -487,7 +486,7 @@ class Room {
       case 'resume': this.resume(); break;
       case 'leaderboard': S.showLb = !S.showLb; break;
       case 'skipNarration': this.fx('hush'); if (S.gate) this.gateDone(); break;
-      case 'repeat': { const q = S.cur ? this.Q(S.cur.qid) : (S.final && ['finalQuestion', 'finalReveal'].includes(S.phase) ? this.Q(S.final.qid) : null); need(q, 'No question to repeat.'); if (S.phase === 'reveal') this.gate(q.q, S.cur.solo ? 'solo' : 'buzz'); else this.say(q.q, { flush: true }); break; }
+      case 'repeat': { const q = S.cur ? this.Q(S.cur.qid) : (S.final && ['finalQuestion', 'finalReveal'].includes(S.phase) ? this.Q(S.final.qid) : null); need(q, 'No question to repeat.'); if (S.phase === 'reveal') this.gate('Once more.', S.cur.solo ? 'solo' : 'buzz', { read: q.q }); else this.say('Take another look at the question.', { flush: true }); break; }
       case 'media': need(S.cur, 'No question on screen.'); S.cur.media = { cmd: ['play', 'pause', 'stop'].includes(a.cmd) ? a.cmd : 'stop', n: uid(2) }; break;
       case 'clue': need(S.cur, 'No question on screen.'); S.cur.clue = clamp((S.cur.clue || 0) + 1, 0, 6); break;
       case 'hint': need(S.cur && this.Q(S.cur.qid).hint, 'This question has no hint.'); S.cur.hint = true; break;

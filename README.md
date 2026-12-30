@@ -5,7 +5,7 @@ A multiplayer game show for one TV, one organizer and up to 12 phones. Node.js, 
 ## Party night
 
 1. On the laptop that will drive the TV, open the site and choose **Host New Game**. Enter the organizer PIN.
-2. Press **Open TV screen**, drag that window to the television, pick a voice and **Raise the curtain**. The click turns on sound and fullscreen.
+2. Press **Open TV screen**, drag that window to the television and **Raise the curtain**. The click turns on sound and fullscreen.
 3. Everyone scans the QR code, picks their photo and taps **I'm ready**.
 4. Press **Start the show**. Keep the organizer page open for the whole game; it also holds the backup.
 
@@ -19,7 +19,6 @@ The TV switches to the live countdown 75 seconds before midnight, America/Toront
 |---|---|
 | `HOST_PIN` | Unlocks hosting and the Question Studio |
 | `PACK_KEY` | Decrypts `content/pack.enc` (questions, answers, portraits) |
-| `OPENAI_API_KEY` | Optional. A studio-quality narrator instead of the browser's voice. `TTS_VOICE` and `TTS_MODEL` adjust it |
 | `PUBLIC_URL` | Optional. The address to put in QR codes. Render sets its own automatically |
 | `DATA_DIR` | Optional. Where games are saved. Point it at a persistent disk if you add one |
 
