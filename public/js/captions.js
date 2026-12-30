@@ -5,7 +5,7 @@ export class Captions {
   stop(silent) { this.gen++; this.q = []; this.busy = false; this.onMouth(0); if (!silent) this.onLine(null); }
   async next() {
     if (this.busy || !this.q.length) return; const m = this.q.shift(), g = ++this.gen; this.busy = true; if (m.read) this.onRead(0); this.onLine(m);
-    await this.type(m.text.length * 34, k => this.onType(k), g); await this.wait(m.read ? 450 : m.focus ? 2300 : 950 + m.text.length * 13 + (m.hold || 0), g);
+    await this.type(m.text.length * 34, k => this.onType(k), g); await this.wait(m.read ? 450 + (m.hold || 0) : m.focus ? 2300 : 950 + m.text.length * 13 + (m.hold || 0), g);
     if (m.read) { await this.type(m.read.length * 58, k => this.onRead(k), g); await this.wait(500, g); }
     if (g !== this.gen) return; this.onMouth(0); this.busy = false; this.onEnd(m); if (!this.q.length) setTimeout(() => { if (g === this.gen && !this.busy) this.onLine(null); }, 2600); this.next();
   }

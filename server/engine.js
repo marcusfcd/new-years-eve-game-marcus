@@ -11,6 +11,7 @@ const pick = a => a[Math.floor(Math.random() * a.length)];
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const money = n => (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-US');
 const sayMoney = money;
+const REACT = ['👏', '🔥', '😂', '😱', '🎉', '🦴'];
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 const clean = (s, n = 40) => String(s == null ? '' : s).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, n);
 class GameError extends Error {}
@@ -88,7 +89,7 @@ class Room {
   }
   rankOf(e) { const w = this.s.tieWinner; const sc = this.score(e); return 1 + this.entities().filter(x => this.score(x) > sc || (this.score(x) === sc && w && x === w && e !== w)).length; }
   round() { return this.s.plan[this.s.roundIdx]; }
-  st(pid) { return this.s.stats[pid] || (this.s.stats[pid] = { correct: 0, wrong: 0, buzzes: 0, ms: [], won: 0, bestWager: 0, deficit: 0 }); }
+  st(pid) { return this.s.stats[pid] || (this.s.stats[pid] = { correct: 0, wrong: 0, buzzes: 0, ms: [], won: 0, bestWager: 0, deficit: 0, streak: 0, bestStreak: 0 }); }
 
   /* ---------- timers ---------- */
   setTimer(kind, ms, hidden) {
@@ -105,6 +106,7 @@ class Room {
   onTimer(kind) {
     const c = this.s.cur;
     if (kind === 'gate') return this.gateDone();
+    if (kind === 'start') return this.intro();
     if (kind === 'roulette') return this.enterRound(this.s.roundIdx + 1);
     if (kind === 'buzz') return this.reveal(null);
     if (kind === 'answer') { c.timeUp = true; this.fx('timeup'); }
@@ -211,8 +213,10 @@ class Room {
     }
     this.s.scores = {}; this.s.stats = {}; this.s.usedQ = []; this.s.log = []; this.s.undo = []; this.s.roundIdx = -1; this.s.tieWinner = null; this.s.tieIds = null; this.s.result = null;
     this.entities().forEach(e => { this.s.scores[e] = 0; }); this.s.players.forEach(p => this.st(p.id));
-    this.s.phase = 'intro'; this.s.startedAt = Date.now();
-    const n = this.s.players.length;
+    this.s.phase = 'countdown'; this.s.startedAt = Date.now(); this.fx('countdown'); this.setTimer('start', 5600);
+  }
+  intro() {
+    this.clearTimer(); this.s.phase = 'intro'; const n = this.s.players.length;
     this.say(`Happy New Year's Eve! I'm Nico, I'm a very good boy, and I'm your host tonight.`, { flush: true });
     this.say(`${n} contestants. Zero treats for second place. Only one ${this.teamMode ? 'winning team' : 'champion'}. Let's meet them!`);
     if (this.teamMode) this.s.teams.filter(t => this.entities().includes(t.id)).forEach(t => { this.say(`Playing for ${t.name}!`); this.s.players.filter(p => p.team === t.id).forEach(p => this.say(`${p.name}!`, { focus: p.id })); });
@@ -282,7 +286,7 @@ class Room {
     const c = this.s.cur, q = this.Q(c.qid); this.s.phase = 'reveal'; this.clearTimer(); c.buzz = null;
     const pre = c.special === 'stakes' ? 'The wager is locked in.' : c.special === 'midnight' ? `${c.cat}. And that's the Midnight Bonus! Double the money, for ${sayMoney(c.value)}.`
       : c.special === 'mystery' ? `${c.cat}. You found the Mystery Box! ${c.twist === 'triple' ? `Triple value, for ${sayMoney(c.value)}.` : c.twist === 'safe' ? `No risk. A wrong answer costs nothing.` : `Solo shot. Only ${this.ename(c.solo)} can answer, for ${sayMoney(c.value)}.`}` : `${c.cat}, for ${sayMoney(c.value)}.`;
-    this.gate(pre, c.solo ? 'solo' : 'buzz', { read: q.q });
+    this.gate(pre, c.solo ? 'solo' : 'buzz', { read: q.q, hold: c.special === 'midnight' || c.special === 'mystery' ? 3300 : 0 });
   }
   openBuzzers() {
     const c = this.s.cur; need(c && ['reveal', 'answering', 'open', 'closed'].includes(this.s.phase), 'There is no question to buzz on.');
@@ -329,15 +333,15 @@ class Room {
     if (ok === 'partial') v = Math.round(v / 2);
     if (this.s.tieIds) { if (ok) { this.s.tieWinner = e; st.correct++; this.fx('correct', { id: pid, d: 0 }); this.log(`${p.name} wins the tiebreaker`, 0, e); this.s.tieIds = null; return this.reveal(pid, `${p.name}, that is correct! And that wins the tiebreaker!`); } }
     if (ok) {
-      st.correct++; st.won += v; if (this.s.roundStats) this.s.roundStats.correct++; if (c.special === 'stakes') st.bestWager = Math.max(st.bestWager, v); const { newLead } = this.addScore(e, v, `${p.name} — ${c.cat}`);
-      this.markTile(pid); this.s.controller = pid; this.fx('correct', { id: pid, d: v });
+      st.correct++; st.streak = (st.streak || 0) + 1; st.bestStreak = Math.max(st.bestStreak || 0, st.streak); st.won += v; if (this.s.roundStats) this.s.roundStats.correct++; if (c.special === 'stakes') st.bestWager = Math.max(st.bestWager, v); const { newLead } = this.addScore(e, v, `${p.name} — ${c.cat}`);
+      this.markTile(pid); this.s.controller = pid; this.fx('correct', { id: pid, d: v, lead: newLead, streak: st.streak });
       let line = ok === 'partial' ? `${p.name}, we'll give you half! ${sayMoney(v)}.` : pick([`Good human! ${sayMoney(v)} for ${p.name}!`, `Yes! ${p.name} fetches ${sayMoney(v)}!`, `Correct! Treat for ${p.name}: ${sayMoney(v)}!`, `${p.name} nailed it! ${sayMoney(v)}!`]);
       const lvl = { off: 0, low: 1, normal: 2, high: 3 }[this.s.settings.commentary];
       if (newLead && lvl >= 2) line += ` ${this.ename(e)} ${this.T(e) ? 'take' : 'takes'} the lead!`;
       else if (lvl >= 3) { const top = this.ranked()[0], gap = this.score(top) - this.score(e); if (gap > 0) line += ` Only ${sayMoney(gap)} away from the lead.`; }
       return this.reveal(pid, line);
     }
-    st.wrong++; if (this.s.roundStats) this.s.roundStats.wrong++; const lose = !this.s.tieIds && !c.noRisk && (this.s.settings.negative || c.special === 'stakes');
+    st.wrong++; st.streak = 0; if (this.s.roundStats) this.s.roundStats.wrong++; const lose = !this.s.tieIds && !c.noRisk && (this.s.settings.negative || c.special === 'stakes');
     if (lose) this.addScore(e, -v, `${p.name} — ${c.cat}`); else this.log(`${p.name} missed — ${c.cat}`, 0, e);
     c.locked.push(e); this.fx('wrong', { id: pid, d: lose ? -v : 0 });
     const left = this.entities().filter(x => !c.locked.includes(x) && (!this.s.tieIds || this.s.tieIds.includes(x)));
@@ -419,7 +423,7 @@ class Room {
     const best = (f, ok, title, fmt) => { const c = ps.filter(ok); if (!c.length) return null; const m = Math.max(...c.map(f)); return { title, ids: c.filter(x => f(x) === m).map(x => x.p.id), text: fmt(m, c.find(x => f(x) === m)) }; };
     const win = this.ranked()[0]; const out = [{ title: this.teamMode ? 'Winning Team' : 'Overall Champion', ids: this.teamMode ? this.s.players.filter(p => p.team === win).map(p => p.id) : [win], text: `${this.teamMode ? this.ename(win) + ' · ' : ''}${money(this.score(win))}` }];
     const top = this.score(win);
-    out.push(best(x => -x.avg, x => x.avg != null, 'Fastest Buzzer', m => `${(-m / 1000).toFixed(2)}s average`), best(x => x.s.won, x => x.s.won > 0, 'Most Knowledgeable', m => `${money(m)} earned on the board`), best(x => x.s.correct, x => x.s.correct > 0, 'Most Correct Answers', m => `${m} correct`), best(x => x.acc + x.n / 1e4, x => x.n >= 3 && x.s.correct, 'Most Accurate', (m, x) => `${Math.round(x.acc * 100)}% of ${x.n}`), best(x => x.s.bestWager, x => x.s.bestWager > 0, 'Highest Winning Wager', m => money(m)), best(x => x.s.deficit - (top - this.score(this.ent(x.p.id))), x => x.s.deficit - (top - this.score(this.ent(x.p.id))) > 0, 'Biggest Comeback', m => `closed a ${money(m)} gap`));
+    out.push(best(x => -x.avg, x => x.avg != null, 'Fastest Buzzer', m => `${(-m / 1000).toFixed(2)}s average`), best(x => x.s.won, x => x.s.won > 0, 'Most Knowledgeable', m => `${money(m)} earned on the board`), best(x => x.s.correct, x => x.s.correct > 0, 'Most Correct Answers', m => `${m} correct`), best(x => x.acc + x.n / 1e4, x => x.n >= 3 && x.s.correct, 'Most Accurate', (m, x) => `${Math.round(x.acc * 100)}% of ${x.n}`), best(x => x.s.bestStreak || 0, x => (x.s.bestStreak || 0) > 1, 'Hottest Streak', m => `${m} right in a row`), best(x => x.s.bestWager, x => x.s.bestWager > 0, 'Highest Winning Wager', m => money(m)), best(x => x.s.deficit - (top - this.score(this.ent(x.p.id))), x => x.s.deficit - (top - this.score(this.ent(x.p.id))) > 0, 'Biggest Comeback', m => `closed a ${money(m)} gap`));
     return out.filter(Boolean);
   }
   finish() {
@@ -441,6 +445,7 @@ class Room {
     const p = this.P(pid); need(p, 'Join the game first.');
     if (a.type === 'buzz') return { ms: this.buzz(pid) };
     const S = this.s;
+    if (a.type === 'react') { const n = Date.now(); need(REACT.includes(a.e), 'Unknown reaction.'); this.rx = this.rx || {}; if (n - (this.rx[pid] || 0) < 280) return {}; this.rx[pid] = n; this.fx('react', { id: pid, r: a.e }); return {}; }
     switch (a.type) {
       case 'ready': need(S.phase === 'lobby', 'The game has started.'); p.ready = !!a.on; if (p.ready) this.fx('ready', { id: pid }); break;
       case 'team': need(S.phase === 'lobby' && this.teamMode && S.settings.teamPick, 'The organizer is choosing teams.'); need(this.T(a.team), 'No such team.'); p.team = a.team; this.fixCaptains(); break;
@@ -469,7 +474,7 @@ class Room {
       case 'assign': { lobby(); const p = this.P(a.id); need(p && this.T(a.team), 'Not found.'); p.team = a.team; this.fixCaptains(); break; }
       case 'teamEdit': { const t = this.T(a.id); need(t, 'No such team.'); if (a.name) t.name = clean(a.name, 20) || t.name; if (/^#[0-9a-f]{6}$/i.test(a.color || '')) t.color = a.color; if (a.captain && this.P(a.captain) && this.P(a.captain).team === t.id) t.captain = a.captain; break; }
       case 'start': this.start(); break;
-      case 'skipIntro': if (S.phase === 'intro') { this.fx('hush'); this.gateDone(); } else if (S.phase === 'roulette') { this.clearTimer(); this.enterRound(S.roundIdx + 1); } else if (S.phase === 'roundIntro') { this.fx('hush'); this.openBoard(); } break;
+      case 'skipIntro': if (S.phase === 'countdown') this.intro(); else if (S.phase === 'intro') { this.fx('hush'); this.gateDone(); } else if (S.phase === 'roulette') { this.clearTimer(); this.enterRound(S.roundIdx + 1); } else if (S.phase === 'roundIntro') { this.fx('hush'); this.openBoard(); } break;
       case 'pick': this.selectTile(a.tile); break;
       case 'stake': this.setStake(null, a.amount); break;
       case 'open': need(S.cur && !S.cur.revealed, 'No live question.'); need(S.phase !== 'stake', 'Waiting for the wager.'); this.fx('hush'); if (S.cur.solo) { need(S.phase === 'reveal', 'Already answering.'); S.gate = null; this.soloAnswer(); } else { if (a.all) S.cur.locked = []; this.openBuzzers(); } break;
@@ -482,6 +487,7 @@ class Room {
       case 'adjust': { need(S.phase !== 'lobby', 'Start the game first.'); const d = Math.round(Number(a.d)); need(Number.isFinite(d) && d && Math.abs(d) <= 100000 && this.entities().includes(a.e), 'Enter an amount.'); this.snapshot('adjust'); this.addScore(a.e, d, `${this.ename(a.e)} — organizer adjustment`); this.say(d > 0 ? `${sayMoney(d)} awarded to ${this.ename(a.e)}.` : `${sayMoney(-d)} taken from ${this.ename(a.e)}.`, { lvl: 2 }); break; }
       case 'controller': need(this.P(a.id), 'Not found.'); S.controller = a.id; if (S.phase === 'board') this.say(`${this.P(a.id).name}, you have the board.`, { flush: true, lvl: 1 }); break;
       case 'undo': this.fx('hush'); this.undo(); break;
+      case 'dance': need(['lobby', 'board', 'roundEnd', 'results'].includes(S.phase) && !S.paused, 'Save the dance break for between questions.'); this.fx('dance'); return {};
       case 'pause': this.pause(); this.fx('hush'); break;
       case 'resume': this.resume(); break;
       case 'leaderboard': S.showLb = !S.showLb; break;
@@ -490,7 +496,7 @@ class Room {
       case 'media': need(S.cur, 'No question on screen.'); S.cur.media = { cmd: ['play', 'pause', 'stop'].includes(a.cmd) ? a.cmd : 'stop', n: uid(2) }; break;
       case 'clue': need(S.cur, 'No question on screen.'); S.cur.clue = clamp((S.cur.clue || 0) + 1, 0, 6); break;
       case 'hint': need(S.cur && this.Q(S.cur.qid).hint, 'This question has no hint.'); S.cur.hint = true; break;
-      case 'nextRound': need(!['lobby', 'results', 'finalWager', 'finalQuestion', 'finalReveal', 'intro', 'roulette'].includes(S.phase), 'You cannot advance from here.'); if (S.phase === 'roundEnd') this.enterRound(S.roundIdx + 1); else this.endRound(); break;
+      case 'nextRound': need(!['lobby', 'results', 'finalWager', 'finalQuestion', 'finalReveal', 'countdown', 'intro', 'roulette'].includes(S.phase), 'You cannot advance from here.'); if (S.phase === 'roundEnd') this.enterRound(S.roundIdx + 1); else this.endRound(); break;
       case 'finalLock': if (S.phase === 'finalWager') this.lockWagers(); else this.lockFinal(); break;
       case 'finalWager': this.setWager(a.e, a.amount); break;
       case 'finalAnswer': this.setFinalAnswer(a.e, a.text); break;
@@ -512,7 +518,7 @@ class Room {
     const finalPhase = ['finalWager', 'finalQuestion', 'finalReveal'].includes(S.phase);
     return {
       code: S.code, v: S.v, now: Date.now(), midnight: this.h.midnight, phase: S.phase, paused: S.paused, recovered: !!S.recovered, settings: S.settings, teamMode: this.teamMode,
-      players: S.players.map(p => { const s = S.stats[p.id] || { correct: 0, wrong: 0, buzzes: 0, ms: [] }; return { id: p.id, char: p.char, name: p.name, connected: p.connected, noPhone: p.noPhone, free: !p.token, ready: p.ready, team: p.team, correct: s.correct, wrong: s.wrong, buzzes: s.buzzes, avg: s.ms.length ? Math.round(s.ms.reduce((a, b) => a + b, 0) / s.ms.length) : null }; }),
+      players: S.players.map(p => { const s = S.stats[p.id] || { correct: 0, wrong: 0, buzzes: 0, ms: [] }; return { id: p.id, char: p.char, name: p.name, connected: p.connected, noPhone: p.noPhone, free: !p.token, ready: p.ready, team: p.team, correct: s.correct, wrong: s.wrong, buzzes: s.buzzes, streak: s.streak || 0, avg: s.ms.length ? Math.round(s.ms.reduce((a, b) => a + b, 0) / s.ms.length) : null }; }),
       teams: S.teams, scores: S.scores, order: this.ranked(), ranks: Object.fromEntries(this.entities().map(e => [e, this.rankOf(e)])), controller: S.controller,
       roundIdx: S.roundIdx, roundCount: S.plan.length, round: r ? { name: r.name, kind: r.kind, mult: r.mult } : null, planNames: S.plan.map(x => ({ name: x.name, kind: x.kind, cats: x.cats || [] })), roundStats: S.roundStats || null,
       board: S.board && { cats: S.board.cats.map(k => ({ name: k.name, tiles: k.tiles.map(t => ({ id: t.id, value: t.value, used: t.used })) })) },
