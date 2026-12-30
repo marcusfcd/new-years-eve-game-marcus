@@ -11,7 +11,7 @@ A multiplayer game show for one TV, one organizer and up to 12 phones. Node.js, 
 
 The organizer can play too, on their own phone. Answers on the organizer page stay hidden until tapped.
 
-Halfway through the boards, Nico stops the game once for a New Year party, then play resumes. The organizer's **Countdown from 10** button runs it at any moment. The real midnight countdown is optional, under Game settings.
+Halfway through the boards, Nico stops the game once for a New Year party, then play resumes. The organizer's **Countdown from 10** button runs it at any moment. **Play an animation** on the organizer screen has six quick Nico bits for between questions. The real midnight countdown is optional, under Game settings.
 
 ## Environment variables
 

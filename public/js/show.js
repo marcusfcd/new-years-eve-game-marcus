@@ -25,7 +25,7 @@ function change(t) { const T = (t - N.t0) / 1000, X = W() / 2, Y = H() * N.y, u 
 
 /* ---------- Nico's New Year party: the once-a-game interlude ---------- */
 let pel, PT = []; const at = (s, f) => PT.push(setTimeout(f, s * 1000)); export function partyOff() { PT.forEach(clearTimeout); PT = []; stopMid(); E.clear(); if (pel) pel.remove(); pel = null; }
-const dogs = c => { const o = $('#nico .dog').cloneNode(true); o.className = 'dog'; o.dataset.c = c; $('.nh', o).classList.remove('pop'); return o; };
+export const dogs = c => { const o = $('#nico .dog').cloneNode(true); o.className = 'dog'; o.dataset.c = c; $('.nh', o).classList.remove('pop'); return o; };
 // lead = seconds until zero when the organizer pressed the countdown button (counts from 10, Nico dancing all the way); null = the once-a-game party.
 const MOVES = ['d-bop', 'd-spin', 'd-moon', 'd-jump', 'd-twist'];
 export function party(st, S, lead = null) { partyOff(); const ten = lead != null, O = ten ? lead - 9.6 : 0, at = (s, f, keep) => { s += O; if (s < -.6 && !keep) return; PT.push(setTimeout(f, Math.max(0, s) * 1000)); }; const calm = document.body.classList.contains('calm'); pel = document.createElement('div'); pel.id = 'pty'; document.body.append(pel); if (ten) pel.className = 'ten count'; sfx.music(ten ? 'party' : null); sfx.play('roll'); S.mood('dark'); S.sign('2026');

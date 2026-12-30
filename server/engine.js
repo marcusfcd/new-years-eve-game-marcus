@@ -5,6 +5,7 @@ const ROSTER = ['Julia', 'Samantha', 'Joseph', 'Serena', 'Vanessa', 'Marcus', 'N
 const MAX_PLAYERS = 12;
 const DIFF = { Easy: 0, Medium: 1, Hard: 2 };
 const TEAM_COLORS = ['#D4AF37', '#C0C6D4', '#2FBF8A', '#D9486B', '#7C8CFF', '#E08A3C'];
+const SKITS = ['zoomies', 'rocket', 'dj', 'treats', 'hero', 'giant']; // Nico's one-tap TV animations (public/js/skits.js)
 const TEN_LEAD = 11200, TEN_SHOW = 27000; // button countdown: run-up to zero, then Nico's dance
 const TEAM_NAMES = ['Gold Rush', 'Silver Sparklers', 'Emerald City', 'Ruby Slippers', 'Midnight Blues', 'Copper Pops'];
 const uid = (n = 8) => crypto.randomBytes(n).toString('hex');
@@ -522,6 +523,7 @@ class Room {
       case 'dance': need(['lobby', 'board', 'roundEnd', 'results'].includes(S.phase) && !S.paused, 'Save the dance break for between questions.'); this.fx('dance'); return {};
       case 'party': need(['board', 'roundEnd'].includes(S.phase) && !S.paused, 'Start the party between questions.'); this.party(); break;
       case 'partyEnd': need(S.phase === 'party', 'No party right now.'); this.partyEnd(); break;
+      case 'skit': need(SKITS.includes(a.kind), 'Nico does not know that one.'); need(['lobby', 'board', 'answer', 'roundEnd', 'results'].includes(S.phase) && !S.celebrate, 'Save Nico’s animations for between questions.'); this.fx('skit', { kind: a.kind }); return {};
       case 'lights': need(['lobby', 'board', 'roundEnd', 'results'].includes(S.phase) && !S.paused, 'Save the light show for between questions.'); this.fx('lights'); return {};
       case 'pause': this.pause(); this.fx('hush'); break;
       case 'resume': if (S.celebrate) { S.celebrate.held = false; this.celebrateEnd(); } else this.resume(); break;
