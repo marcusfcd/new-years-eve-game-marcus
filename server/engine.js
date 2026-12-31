@@ -246,7 +246,7 @@ class Room {
   }
   enterRound(i) {
     this.clearTimer(); this.s.gate = null; this.s.cur = null; this.s.showLb = false; this.s.undo = [];
-    if (i >= this.s.plan.length) return this.finish();
+    if (i >= this.s.plan.length) return this.checkTie();
     this.s.roundIdx = i; const r = this.round();
     if (r.kind === 'final') return this.enterFinal();
     const S = this.s.settings;
@@ -396,7 +396,7 @@ class Room {
   enterFinal() {
     const q = this.Q(this.round().qid); need(q, 'The final question is missing.'); const floor = this.s.settings.finalFloor;
     this.s.board = null; this.s.cur = null; const es = this.entities().filter(e => Math.max(this.score(e), floor) > 0);
-    if (!es.length) { this.say(`Nobody has any money left to wager, so we're going straight to the results!`, { flush: true }); return this.finish(); }
+    if (!es.length) { this.say(`Nobody has any money left to wager, so we're going straight to the results!`, { flush: true }); return this.checkTie(); }
     this.s.final = { qid: q.id, cat: q.cat, ents: es, pre: Object.fromEntries(es.map(e => [e, this.score(e)])), wagers: {}, answers: {}, drafts: {}, order: es.slice().sort((a, b) => this.score(a) - this.score(b)), idx: -1, shown: false, judged: {}, open: false };
     this.s.usedQ.push(q.id); this.s.phase = 'finalWager'; this.fx('final');
     this.gate(`One question left. Check the category, then wager on your phone.`, 'wager');
@@ -441,7 +441,7 @@ class Room {
     if (this.s.settings.tiebreak && tied.length > 1 && !this.s.tieWinner) { this.s.tieIds = tied; return this.tiebreaker(true); } this.finish();
   }
   tiebreaker(first) {
-    const q = finalPool(this.s.bank).find(x => !this.s.usedQ.includes(x.id)); if (!q || !this.s.tieIds) return this.finish(); this.s.usedQ.push(q.id);
+    const fresh = x => !this.s.usedQ.includes(x.id), q = finalPool(this.s.bank).find(fresh) || shuffle(this.s.bank.questions.filter(x => !x.selected && fresh(x)))[0]; if (!q || !this.s.tieIds) return this.finish(); this.s.usedQ.push(q.id);
     this.s.cur = { tile: null, tie: true, qid: q.id, cat: q.cat, base: 0, value: 0, special: null, locked: [], buzz: null, order: [], stake: null, solo: null }; this.s.phase = 'reveal'; this.fx('special', { kind: 'tie' });
     this.gate(`${first ? `We have a tie! ${this.s.tieIds.map(e => this.ename(e)).join(' and ')}, this is sudden death. First correct answer wins it all.` : 'Still tied! Here comes another one.'}`, 'buzz', { read: q.q });
   }
@@ -541,7 +541,7 @@ class Room {
       case 'finalNext': this.finalNext(); break;
       case 'ceremony': this.clearTimer(); this.ceremonyNext(); break;
       case 'winner': need(S.phase === 'results' && S.result.step >= 3, 'Crown the champion first.'); this.clearTimer(); S.result.step = 5; this.fx('encore'); break;
-      case 'end': need(!['lobby', 'results'].includes(S.phase), 'No game is running.'); this.finish(); break;
+      case 'end': need(!['lobby', 'results'].includes(S.phase), 'No game is running.'); if (S.paused) { S.paused = false; S.recovered = false; } if (S.phase !== 'party' && !S.tieIds && this.score(this.ranked()[0]) > 0) this.checkTie(); else this.finish(); break; // a tie at the top still gets its sudden death; ending again skips it
       case 'again': need(S.phase === 'results', 'Finish the game first.'); this.clearTimer(); S.phase = 'lobby'; S.scores = {}; S.stats = {}; S.board = null; S.cur = null; S.final = null; S.result = null; S.roundIdx = -1; S.undo = []; S.usedQ = []; S.players.forEach(p => { p.ready = p.noPhone; }); break;
       case 'celebrate': if (a.on && a.ten) this.tenStart(); else if (a.on) { this.pause(); S.celebrate = { rehearsal: !!a.rehearsal, target: a.rehearsal ? Date.now() + 14000 : this.h.midnight }; this.fx('hush'); } else this.celebrateEnd(); break;
       default: throw new GameError('Unknown action.');
