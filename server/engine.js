@@ -28,13 +28,14 @@ const DEFAULTS = {
   welcomePlayers: true, graphics: 'high', animation: 'full', nicoParty: true, autoCountdown: false, preset: 'extended',
 };
 const LIMITS = { maxPlayers: [2, 12], buzzSeconds: [5, 90], answerSeconds: [5, 90], finalSeconds: [30, 60], wagerSeconds: [15, 180], finalFloor: [0, 5000], captionSpeed: [.6, 1.6], sfxVolume: [0, 1], musicVolume: [0, 1], masterVolume: [0, 1] };
-const ENUMS = { mode: ['individual', 'teams'], commentary: ['off', 'low', 'normal', 'high'], graphics: ['high', 'low'], animation: ['full', 'reduced'], preset: ['quick', 'standard', 'extended', 'custom'] };
+const ENUMS = { mode: ['individual', 'teams'], commentary: ['off', 'low', 'normal', 'high'], graphics: ['high', 'low'], animation: ['full', 'reduced'], preset: ['quick', 'standard', 'extended', 'all', 'custom'] };
 
 function eligibleCats(bank) {
   return bank.categories.filter(c => bank.questions.some(q => q.cat === c && q.selected));
 }
 const PERSONAL = /wrapped|personal|our year|this room|who said/i;
 function buildPlan(bank, preset) {
+  if (preset === 'all') return [{ name: 'The Whole Year', kind: 'board', mult: 1, cats: eligibleCats(bank) }]; // every category on one board, nothing else
   const cats = eligibleCats(bank);
   const personal = cats.filter(c => PERSONAL.test(c));
   const main = cats.filter(c => !personal.includes(c));
@@ -506,7 +507,7 @@ class Room {
     const S = this.s, lobby = () => need(S.phase === 'lobby', 'You can only do that in the lobby.');
     need(!(S.celebrate && S.celebrate.ten) || ['celebrate', 'resume', 'settings'].includes(a.type), 'Nico is still celebrating. Press “Back to the game” first.');
     switch (a.type) {
-      case 'settings': for (const k in a.set) { if (!(k in DEFAULTS)) continue; let v = a.set[k]; if (k === 'mode') lobby(); if (ENUMS[k]) { if (!ENUMS[k].includes(v)) continue; } else if (LIMITS[k]) { v = Number(v); if (!Number.isFinite(v)) continue; v = clamp(v, ...LIMITS[k]); } else v = !!v; S.settings[k] = v; if (k === 'preset') { lobby(); if (v !== 'custom') S.plan = buildPlan(S.bank, v); } if (k === 'mode' && v === 'teams' && !S.teams.length) { this.makeTeams(2); this.randomTeams(); } } break;
+      case 'settings': for (const k in a.set) { if (!(k in DEFAULTS)) continue; let v = a.set[k]; if (k === 'mode') lobby(); if (ENUMS[k]) { if (!ENUMS[k].includes(v)) continue; } else if (LIMITS[k]) { v = Number(v); if (!Number.isFinite(v)) continue; v = clamp(v, ...LIMITS[k]); } else v = !!v; S.settings[k] = v; if (k === 'preset') { lobby(); if (v !== 'custom') S.plan = buildPlan(S.bank, v); if (v === 'all') S.settings.midnightBonus = S.settings.doubleStakes = S.settings.mystery = false; } if (k === 'mode' && v === 'teams' && !S.teams.length) { this.makeTeams(2); this.randomTeams(); } } break;
       case 'rounds': { lobby(); const old = S.plan.find(r => r.kind === 'final'); const bs = S.plan.filter(r => r.kind === 'board'), flat = bs.length > 1 && bs.every(r => r.mult === 1); S.plan = planOf(S.bank, clamp(Math.round(Number(a.n)) || 1, 1, maxRounds(S.bank)), old && old.qid); if (flat) S.plan.forEach(r => { if (r.mult) r.mult = 1; }); S.settings.preset = 'custom'; break; }
       case 'plan': lobby(); S.plan = (a.plan || []).slice(0, 8).map(r => r.kind === 'final' ? { name: clean(r.name, 40) || 'The Final Countdown', kind: 'final', qid: String(r.qid) } : { name: clean(r.name, 40) || 'Round', kind: 'board', mult: clamp(Number(r.mult) || 1, 1, 5), cats: (r.cats || []).filter(c => S.bank.categories.includes(c)) }); S.settings.preset = 'custom'; break;
       case 'addPlayer': need(a.char === 'guest' || ROSTER.includes(a.char), 'Unknown character.'); need(a.char === 'guest' || !S.players.some(p => p.char === a.char), 'Already playing.'); { const nm = a.char === 'guest' ? clean(a.name, 14) : a.char; need(nm, 'Type a name.'); const p = this.addPlayer(a.char, nm, null); if (S.phase !== 'lobby') { this.st(p.id); const e = this.ent(p.id); if (S.scores[e] == null) S.scores[e] = 0; } this.announceJoin(p); } break;
