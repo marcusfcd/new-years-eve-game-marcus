@@ -333,6 +333,17 @@ class Room {
     for (const k in rest) if (!keep.includes(k)) this.s[k] = rest[k];
     this.s.timer = null; this.s.gate = null; this.s.paused = false; this.fx('undo'); this.log('Undo');
     this.say('Rewind! Pretend that never happened.', { flush: true, lvl: 2 });
+    this.rearm();
+  }
+  // Undo clears every timer. Phases that move on by themselves need theirs back, or the show would sit still.
+  rearm() {
+    const c = this.s.cur, gone = x => x && !this.entities().includes(x); if (!this.P(this.s.controller)) this.s.controller = (this.s.players[0] || {}).id || null;
+    if (c && !c.revealed && (gone(c.solo) || (c.solo && c.buzz && !this.P(c.buzz.pid)))) return this.reveal(null, 'They have left the game, so we move on.'); // the undone step belonged to someone who was removed since
+    if (c && c.buzz && !this.P(c.buzz.pid)) { c.buzz = null; if (this.s.phase === 'answering') this.s.phase = 'closed'; }
+    const p = this.s.phase, f = this.s.final;
+    if (p === 'countdown') this.setTimer('start', 1500); else if (p === 'intro') this.gate(`Paws on buzzers! Let's see who goes first.`, 'roulette', { flush: false }); else if (p === 'roulette') this.setTimer('roulette', 1500, true);
+    else if (p === 'roundIntro') this.gate(`${this.round().name}. Here we go!`, 'board'); else if (p === 'party') this.partyEnd(); else if (p === 'results' && this.s.result.step < 5) this.setTimer('ceremony', 3000, true); else if (p === 'answer') this.scheduleBack();
+    else if (p === 'stake') this.setTimer('stake', this.s.settings.wagerSeconds * 1000); else if (p === 'finalWager') { f.open = true; this.setTimer('wager', this.s.settings.wagerSeconds * 1000); } else if (p === 'finalQuestion') { f.open = true; this.setTimer('final', this.s.settings.finalSeconds * 1000); }
   }
   addScore(e, d, why) {
     const before = this.ranked()[0], bs = this.score(before); this.s.scores[e] = this.score(e) + d; this.log(why, d, e);
@@ -499,7 +510,7 @@ class Room {
       case 'plan': lobby(); S.plan = (a.plan || []).slice(0, 8).map(r => r.kind === 'final' ? { name: clean(r.name, 40) || 'The Final Countdown', kind: 'final', qid: String(r.qid) } : { name: clean(r.name, 40) || 'Round', kind: 'board', mult: clamp(Number(r.mult) || 1, 1, 5), cats: (r.cats || []).filter(c => S.bank.categories.includes(c)).slice(0, 10) }); S.settings.preset = 'custom'; break;
       case 'addPlayer': need(a.char === 'guest' || ROSTER.includes(a.char), 'Unknown character.'); need(a.char === 'guest' || !S.players.some(p => p.char === a.char), 'Already playing.'); { const nm = a.char === 'guest' ? clean(a.name, 14) : a.char; need(nm, 'Type a name.'); const p = this.addPlayer(a.char, nm, null); if (S.phase !== 'lobby') { this.st(p.id); const e = this.ent(p.id); if (S.scores[e] == null) S.scores[e] = 0; } this.announceJoin(p); } break;
       case 'addAll': lobby(); ROSTER.forEach(c => { if (!S.players.some(p => p.char === c) && S.players.length < S.settings.maxPlayers) this.addPlayer(c, c, null); }); break;
-      case 'remove': { const p = this.P(a.id); need(p, 'Not found.'); need(!(S.cur && S.cur.buzz && S.cur.buzz.pid === p.id), 'Judge their answer first.'); need(S.phase === 'lobby' || S.players.length > 2, 'You need at least two contestants.'); need(!(S.final && ['finalWager', 'finalQuestion', 'finalReveal'].includes(S.phase)), 'You cannot remove someone during the final.'); this.h.kick && this.h.kick(this, p.id); S.players = S.players.filter(x => x !== p); if (!this.teamMode) delete S.scores[p.id]; this.fixCaptains(); if (S.controller === p.id) S.controller = (S.players[0] || {}).id || null; break; }
+      case 'remove': { const p = this.P(a.id); need(p, 'Not found.'); need(!(S.cur && S.cur.buzz && S.cur.buzz.pid === p.id), 'Judge their answer first.'); need(!(S.cur && !S.cur.revealed && S.cur.solo && S.cur.solo === this.ent(p.id)), 'This question is theirs alone. Finish or skip it first.'); need(S.phase === 'lobby' || S.players.length > 2, 'You need at least two contestants.'); need(!(S.final && ['finalWager', 'finalQuestion', 'finalReveal'].includes(S.phase)), 'You cannot remove someone during the final.'); need(S.phase !== 'results' && !S.tieIds, 'The game is finishing. You can remove people before the next one.'); this.h.kick && this.h.kick(this, p.id); S.players = S.players.filter(x => x !== p); if (!this.teamMode) delete S.scores[p.id]; this.fixCaptains(); if (S.controller === p.id) S.controller = (S.players[0] || {}).id || null; break; }
       case 'release': { const p = this.P(a.id); need(p, 'Not found.'); this.h.kick && this.h.kick(this, p.id); p.token = null; p.connected = false; p.noPhone = true; break; }
       case 'changeChar': { lobby(); const p = this.P(a.id); need(p && ROSTER.includes(a.char), 'Unknown character.'); const o = S.players.find(x => x.char === a.char); if (o && o !== p) { need(p.char !== 'guest', 'That character is taken.'); o.char = p.char; o.name = p.name; } p.char = a.char; p.name = a.char; S.players.sort((x, y) => (ROSTER.indexOf(x.char) + 1 || 99) - (ROSTER.indexOf(y.char) + 1 || 99)); break; }
       case 'teams': lobby(); this.makeTeams(a.n); if (a.random) this.randomTeams(a.sizes); else this.fixCaptains(); break;
@@ -507,7 +518,7 @@ class Room {
       case 'assign': { lobby(); const p = this.P(a.id); need(p && this.T(a.team), 'Not found.'); p.team = a.team; this.fixCaptains(); break; }
       case 'teamEdit': { const t = this.T(a.id); need(t, 'No such team.'); if (a.name) t.name = clean(a.name, 20) || t.name; if (/^#[0-9a-f]{6}$/i.test(a.color || '')) t.color = a.color; if (a.captain && this.P(a.captain) && this.P(a.captain).team === t.id) t.captain = a.captain; break; }
       case 'start': this.start(); break;
-      case 'skipIntro': if (S.phase === 'countdown') this.intro(); else if (S.phase === 'intro') { this.fx('hush'); this.gateDone(); } else if (S.phase === 'roulette') { this.clearTimer(); this.enterRound(S.roundIdx + 1); } else if (S.phase === 'roundIntro') { this.fx('hush'); this.openBoard(); } break;
+      case 'skipIntro': if (S.phase === 'countdown') this.intro(); else if (S.phase === 'intro') { this.fx('hush'); if (S.gate) this.gateDone(); else this.startRoulette(); } else if (S.phase === 'roulette') { this.clearTimer(); this.enterRound(S.roundIdx + 1); } else if (S.phase === 'roundIntro') { this.fx('hush'); this.openBoard(); } break;
       case 'pick': this.selectTile(a.tile); break;
       case 'stake': this.setStake(null, a.amount); break;
       case 'open': need(S.cur && !S.cur.revealed, 'No live question.'); need(S.phase !== 'stake', 'Waiting for the wager.'); this.fx('hush'); if (S.cur.solo) { need(S.phase === 'reveal', 'Already answering.'); S.gate = null; this.soloAnswer(); } else { if (a.all) S.cur.locked = []; this.openBuzzers(); } break;
@@ -533,7 +544,7 @@ class Room {
       case 'media': need(S.cur, 'No question on screen.'); S.cur.media = { cmd: ['play', 'pause', 'stop'].includes(a.cmd) ? a.cmd : 'stop', n: uid(2) }; break;
       case 'clue': need(S.cur, 'No question on screen.'); S.cur.clue = clamp((S.cur.clue || 0) + 1, 0, 6); break;
       case 'hint': need(S.cur && this.Q(S.cur.qid).hint, 'This question has no hint.'); S.cur.hint = true; break;
-      case 'nextRound': need(!['lobby', 'results', 'finalWager', 'finalQuestion', 'finalReveal', 'countdown', 'intro', 'roulette', 'party'].includes(S.phase), 'You cannot advance from here.'); if (S.phase === 'roundEnd') this.enterRound(S.roundIdx + 1); else this.endRound(); break;
+      case 'nextRound': need(!['lobby', 'results', 'finalWager', 'finalQuestion', 'finalReveal', 'countdown', 'intro', 'roulette', 'party'].includes(S.phase), 'You cannot advance from here.'); need(!(S.cur && S.cur.tie), 'Finish the tiebreaker first, or press End game.'); if (S.phase === 'roundEnd') this.enterRound(S.roundIdx + 1); else this.endRound(); break;
       case 'finalLock': if (S.phase === 'finalWager') this.lockWagers(); else this.lockFinal(); break;
       case 'finalWager': this.setWager(a.e, a.amount); break;
       case 'finalAnswer': this.setFinalAnswer(a.e, a.text); break;
